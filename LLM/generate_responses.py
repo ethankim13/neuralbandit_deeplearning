@@ -20,8 +20,8 @@ MODELS = {
 
 MAX_TOKENS = {
     "math": 512,
-    "coding": 512,
-    "qa": 64
+    "coding": 1024,
+    "qa": 256
 }
 
 
@@ -259,7 +259,7 @@ def main():
                 "hit_token_limit": (
                     len(generated) >= max_tokens
                 ),
-                "prompt_version": "v2"
+                "prompt_version": "v3"
             }
 
             f.write(json.dumps(record) + "\n")
