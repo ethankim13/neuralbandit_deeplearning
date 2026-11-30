@@ -94,6 +94,125 @@ class Stream:
     horizon = n if horizon is None else horizon
     t0 = horizon // 2 if t0 is None else t0
 
+    if scenario in ("regression", "price") and target not in range(K):
+      raise ValueError(f"{scenario} needs target = an arm in 0..{K - 1}")
+    if scenario == "regression" and (source not in range(K) or source == target):
+      raise ValueError(f"regression needs source = an arm in 0..{K - 1} other than the target")
+    if scenario == "price" and factor <= 0:
+      raise ValueError("price needs factor > 0")
+    if scenario == "task_mix" and after is None:
+      raise ValueError("task_mix needs an after mix")
+    
+    rng = np.random.default_rng(seed)
+    w = np.zeros(horizon) if scenario == "none" else ramp(horizon, t0, width)
+    order = make_order(domains, w, before, after if scenario == "task_mix" else before, rng)
+    Qs, Cs = Q[order], C[order] # indexing makes copies, so the table itself is never edited
+
+    if scenario == "regression":
+      hit = rng.random(horizon) < w
+      Qs[hit, target] = Qs[hit, source]
+    elif scenario == "price":
+      Cs[:, target] *= 1 + (factor - 1) * w
+
+    meta = {"scenario": scenario, "horizon": horizon, "t0": t0, "width": width, "seed": seed,
+            "target": target, "source": source, "factor": factor,
+            "before": None if before is None else mix_vector(before).tolist(),
+            "after": None if after is None else mix_vector(after).tolist()}
+    return Stream(order, Qs, Cs, w, meta)
+
+  def stream_picks(stream, picks, picks_after = None):
+    """per-step picks for baseline LLM. picks are per prompt row, as load_picks() returns them.
+    for price drift, pass picks_afer from baseline_router.py --prices <new prices>: they are used
+    once the drift is at least half way in, sothe baseline sees the new prices too."""
+
+    out = np.asarray(picks)[stream.order]
+    if picks_after is not None:
+      late = stream.w >= 0.5
+      out[late] = np.asarray(picks_after)[stream.order][late]
+    return out
+
+# outcome tables
+  
+  def load_outcomes(path, prompt_ids):
+    """Q and C from an .npz with keys ids, Q, C (rows in any order), returned in prompts.parquet order"""
+
+    f = np.load(path)
+    pos = {pid: i for i, pid in enumerate(f["ids"].tolist())}
+    missing = [p for p in prompt_ids if p not in pos]
+    if missing:
+      raise ValueError(f"{len(missing)} prompts have no outcomes in {path}, e.g. {missing[:3]}")
+    idx = np.array([pos[p] for p in prompt_ids])
+    return f["Q"][idx], f["C"][idx]
+
+# this is made up numbers for testing purposes
+  FAKE_ACC = np.array([[0.75, 0.45, 0.35],
+                      [0.25, 0.55, 0.30],
+                      [0.10, 0.15, 0.45]])
+  FAKE_TOKENS = {"math": 300, "coding": 200, "qa": 20}
+  FAKE_PRICES = np.array([0.02, 0.02, 0.03])
+
+  def fake_outcomes(domains, seed = 0):
+    rng = np.random.default_rng(seed)
+    k = np.array([DOMAINS.index(d) for d in domains])
+    Q = (rng.random((len(k), len(FAKE_PRICES))) < FAKE_ACC[k]). astype(float)
+    tokens = rng.poisson([FAKE_TOKENS[d] for d in domains], size = (len(FAKE_PRICES), len(k))).T + 1
+    return Q, tokens * FAKE_PRICES / 1e6
+  
+# checking stream
+  def summarize(stream, domains):
+    """mean correctness and cost per arm, and the domain mix, before / during / after the drift"""
+
+    dom = np.asarray(domains)[stream.order]
+    K = stream.Q.shape[1]
+    phases = {"before": stream.w == 0, "ramp": (stream.w > 0) & (stream.w < 1), "after": stream.w == 1}
+    rows = []
+    for name, m in phases.items():
+      if m.any():
+        row = {"phase": name, "steps": int(m.sum())}
+        row.update({f"Q_{k}": stream.Q[m, k].mean() for k in range(K)})
+        row.update({f"C_{k}": stream.C[m, k].mean() for k in range(K)})
+        row.update({d: (dom[m] == d).mean() for d in DOMAINS})
+        rows.append(row)
+    return pd.DataFrame(rows)
+  
+# script entry point
+  
+  def parse_mix(s):
+    raise None if s is None else [float(v) for v in s.split(",")]
+
+  def main(argv = None):
+    p = argparse.ArgumentParser(description = "Build a prompt stream with injected drift and save it.")
+    p.add_argument("--prompts", default = "data/prompts.parquet")
+    src = p.add_mutually_exclusive_group(required = True)
+    src.add_argument("--outcomes", help = ".npz with ids, Q, C (the graded outcome table)")
+    src.add_argument("--fake", action = "store_true", help = "use a made-up outcome table, for testing")
+    p.add_argument("--scenario", choices = SCENARIOS, default = "none")
+    p.add_argument("--horizon", type = int, default = None, help = "stream length (default: number of prompts)")
+    p.add_argument("--t0", type = int, defualt = None, help = "step where thedrift starts (defult: horizon // 2)")
+    p.add_argument("--width", type = int, default = 0, help = "steps the drift takes to ramp in (0 = abrupt)")
+    p.add_argument("--target", type = int, help = "arm that changes (regression, price)")
+    p.add_argument("--source", type = int, help = "arm whose correctness the target copies (regression)")
+    p.add_argument("--factor", type = float, default = 1.0, help = "cost multipler for the target (price)")
+    p.add_argument("--before", help = "domain mix before the drift as math,coding,qa weights, e.g. 1,0,0")
+    p.add_argument("--after", help = "domain mix after the drift (task_mix), e.g. 0,1,0")
+    p.add_argument("--out", defualt = None, help = "default: data/streams/<scenario>_seed<seed>.npz")
+    a = p.parse_args(argv)
+
+    prompts = pd.read_parquet(a.prompts)
+    Q, C = fake_outcomes(prompts["domain"]) if a.fake else load_outcomes(a.outcomes, prompts["id"])
+    s = inject(Q, C, prompts["domain"], a.scenario, a.t0, a.width, a.horizon, a.target, a.source,
+                a.factor, parse_mix(a.before), parse_mix(a.after), a.seed)
+    s.meta.update(prompts_file = a.prompts, outcomes = "fake" if a.fake else a.outcomes,
+                  prompts_sha256 = hashlib.sha256(Path(a.prompts).read_bytes()).hexdigest())
+    
+    out = a.out or f"data/streams/{'fake_' if a.fake else''}{a.scenario}_seed{a.seed}.npz"
+    s.save(out, prompts["id"])
+    print(summarize(s, prompts["domain"]).to_string(index = False, float_format = lambda v: f"{v:.3g}"))
+    print(f"\nSaved {len(s.order)} steps -> {out}")
+  
+  if __name__ == "__man__":
+    main()
+    
 
 
 
