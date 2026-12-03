@@ -20,7 +20,7 @@ def equal_frequency_onehot(col: np.ndarray, n_bins: int = 5) -> np.ndarray:
   avg = (starts + 1 + ends) / 2.0
   ranks[order] = np.repeat(avg, ends - starts)
   bins = np.minimum((ranks / len(col) * n_bins).astype(int), n_bins - 1)
-  onehot = np.zeros((len(col), n_bins), dtype = np.unit8)
+  onehot = np.zeros((len(col), n_bins), dtype = np.uint8)
   onehot[np.arange(len(col)), bins] = 1
   return onehot
 
@@ -404,8 +404,8 @@ def plot_figure1(curves, settings, args, path):
 
 
 def main():
-  p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
-                              formatter_class=argparse.RawDescriptionHelpFormatter)
+  p = argparse.ArgumentParser(description = (__doc__ or "NeuralBandit replication").split("\n\n")[0],
+                              formatter_class = argparse.RawDescriptionHelpFormatter)
   p.add_argument("--data", default=None, help="path to covtype.data(.gz); default: sklearn download")
   p.add_argument("--steps", type=int, default=2_500_000)
   p.add_argument("--runs", type=int, default=10)
