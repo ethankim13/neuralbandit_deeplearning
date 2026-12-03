@@ -111,7 +111,7 @@ def encode_texts(texts, reduce = "pca", dim = 64, fit_idx = None, seed = 0):
   X = enc.transform(texts)
   return REDUCERS[reduce](dim = dim, seed = seed).fit(X[fit_idx]).transform(X).astype(np.float32)
   
-def load_embeddings(path = "data/embedddings.npy", ids = None):
+def load_embeddings(path = "data/embeddding.npy", ids = None):
   """load cached vectors. pass the prompt ids you're using to catch a stale cache."""
 
   path = Path(path)
@@ -136,7 +136,7 @@ def main():
   fit_idx = None
   if a.fit_ids:
     wanted = set(Path(a.fit_ids).read_text().split())
-    fix_idx = np.flatnonzero(df["id"].isin(wanted))
+    fit_idx = np.flatnonzero(df["id"].isin(wanted))
     if len(fit_idx) < len(wanted):
       print(f"warning: {len(wanted) - len(fit_idx)} ids in {a.fit_ids} are not in {a.prompts}")
     
