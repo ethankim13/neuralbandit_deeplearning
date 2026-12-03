@@ -13,7 +13,7 @@ def load_responses():
     frames = []
 
     for model in MODELS:
-        path = Path(f"data/responses_{model}.jsonl")
+        path = Path(f"data/responses_v2/responses_{model}.jsonl")
 
         df = pd.read_json(path, lines=True)
 
@@ -34,7 +34,7 @@ def grade_responses(responses, prompts):
 
     # Match each response with its reference answer
     df = responses.merge(
-        prompts[["id", "domain", "reference"]],
+        prompts[["id", "domain", "prompt", "reference"]],
         on=["id", "domain"],
         how="left",
         validate="many_to_one",
@@ -51,7 +51,8 @@ def grade_responses(responses, prompts):
         lambda row: compute_reward(
             row["domain"],
             row["response"],
-            row["reference"]
+            row["reference"],
+            row["prompt"]
         ),
         axis=1
     )
