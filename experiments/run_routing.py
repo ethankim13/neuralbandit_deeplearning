@@ -1,3 +1,4 @@
+
 import argparse
 from pathlib import Path
 
@@ -11,6 +12,15 @@ import torch
 from algorithms.neuralbandit1 import NeuralBandit1
 from algorithms.neuralbandit2 import NeuralBandit2
 from algorithms.neuralbandit_policy import LinUCB, RandomPolicy
+
+from algorithms.drift_aware_neuralbandit import (
+    DriftAwareNeuralBandit
+)
+
+from algorithms.router_guided_neuralbandit import (
+    RouterGuidedNeuralBandit
+)
+
 from LLM.baseline_router import load_picks
 from models.sentence_encoder import load_embeddings
 from nonstationary.drift_injector import inject, load_outcomes
@@ -18,55 +28,229 @@ from nonstationary.drift_injector import inject, load_outcomes
 try:
     from algorithms.neuralbandit3 import NeuralBandit3
 except ImportError:
-    NeuralBandit3 = None   # skipped until Ethan adds it
+    NeuralBandit3 = None
 
 
 OUTCOMES = "data/outcomes.npz"
-PASSES = 3                 # each prompt is seen about three times per run
+PASSES = 3
 SEEDS = [0, 1, 2, 3, 4]
 
-# Drift settings, passed to inject() in nonstationary/drift_injector.py
+
+# Environmental drift configurations
 SCENARIOS = {
     "none": {},
-    "task_mix": {"before": [1, 1, 0], "after": [0, 0, 1]},  # math + coding, then only Q&A
-    "regression": {"target": 2, "source": 1},
+
+    "task_mix": {
+        "before": [1, 1, 0],
+        "after": [0, 0, 1]
+    },
+
+    "regression": {
+        "target": 2,
+        "source": 1
+    }
 }
 
 
 def run_one(name, X, stream, picks, seed):
-    """Play one stream with one router. Returns the arm chosen at every step."""
+    """
+    Run one routing policy on one environment stream.
 
-    dim, n_arms = X.shape[1], stream.Q.shape[1]
+    Returns the selected arm at every round.
+    """
 
+    dim = X.shape[1]
+    n_arms = stream.Q.shape[1]
+
+    # Original NeuralBandit1
     if name == "nb1":
-        router = NeuralBandit1(input_dim=dim, n_arms=n_arms, learning_rate=0.1, seed=seed)
+
+        router = NeuralBandit1(
+            input_dim=dim,
+            n_arms=n_arms,
+            learning_rate=0.1,
+            seed=seed
+        )
+
+    # NeuralBandit2
     elif name == "nb2":
-        router = NeuralBandit2(input_dim=dim, n_arms=n_arms, seed=seed)
+
+        router = NeuralBandit2(
+            input_dim=dim,
+            n_arms=n_arms,
+            seed=seed
+        )
+
+    # NeuralBandit3
     elif name == "nb3":
-        router = NeuralBandit3(input_dim=dim, n_arms=n_arms, seed=seed)
+
+        router = NeuralBandit3(
+            input_dim=dim,
+            n_arms=n_arms,
+            seed=seed
+        )
+
+    # Fixed moderate exploration control
+    elif name == "nb1_moderate":
+
+        router = NeuralBandit1(
+            input_dim=dim,
+            n_arms=n_arms,
+            gamma=0.05,
+            learning_rate=0.1,
+            seed=seed
+        )
+
+    # Fixed high exploration control
+    elif name == "nb1_high":
+
+        router = NeuralBandit1(
+            input_dim=dim,
+            n_arms=n_arms,
+            gamma=0.3,
+            learning_rate=0.1,
+            seed=seed
+        )
+
+    # Drift-Aware NeuralBandit
+    elif name == "da_nb":
+
+        router = DriftAwareNeuralBandit(
+            input_dim=dim,
+            n_arms=n_arms,
+            gamma=0.05,
+            learning_rate=0.1,
+            drift_gamma=0.3,
+            drift_learning_rate=0.3,
+            window_size=50,
+            drift_threshold=0.15,
+            recovery_rounds=100,
+            seed=seed
+        )
+
+    # Router-guided variants
+    elif name in ("rg_nb", "rg_da_nb"):
+
+        router = RouterGuidedNeuralBandit(
+            input_dim=dim,
+            n_arms=n_arms,
+            gamma=0.05,
+            learning_rate=0.1,
+            drift_gamma=0.3,
+            drift_learning_rate=0.3,
+            window_size=50,
+            drift_threshold=0.15,
+            recovery_rounds=100,
+            guidance_bonus=0.25,
+            recovery_guidance_bonus=0.05,
+            drift_enabled=(name == "rg_da_nb"),
+            seed=seed
+        )
+
+    # Linear contextual bandit
     elif name == "linucb":
-        router = LinUCB(n_arms, dim, alpha=0.1, seed=seed)
+
+        router = LinUCB(
+            n_arms,
+            dim,
+            alpha=0.1,
+            seed=seed
+        )
+
+    # Random baseline
     elif name == "random":
-        router = RandomPolicy(n_arms, seed=seed)
 
-    best_arm = int(stream.Q.mean(axis=0).argmax())
-    arms = np.empty(len(stream.order), dtype=int)
+        router = RandomPolicy(
+            n_arms,
+            seed=seed
+        )
 
+    elif name not in ("router", "best single model"):
+
+        raise ValueError(f"Unknown policy: {name}")
+
+    # Best fixed model in hindsight
+    best_arm = int(
+        stream.Q.mean(axis=0).argmax()
+    )
+
+    arms = np.empty(
+        len(stream.order),
+        dtype=int
+    )
+
+    # Online routing loop
     for t, i in enumerate(stream.order):
+
         x = X[i]
 
-        if name in ("nb1", "nb2", "nb3"):
+        # Router-guided NeuralBandit variants
+        if name in ("rg_nb", "rg_da_nb"):
+
+            router_arm = int(picks[i])
+
+            arm, p = router.select_arm(
+                x,
+                router_arm
+            )
+
+            router.update(
+                x,
+                arm,
+                int(stream.Q[t, arm]),
+                p
+            )
+
+        # Original and drift-aware NeuralBandit variants
+        elif name in (
+            "nb1",
+            "nb2",
+            "nb3",
+            "nb1_moderate",
+            "nb1_high",
+            "da_nb"
+        ):
+
             arm, p = router.select_arm(x)
-            router.update(x, arm, int(stream.Q[t, arm]), p)
+
+            router.update(
+                x,
+                arm,
+                int(stream.Q[t, arm]),
+                p
+            )
+
+        # LinUCB and random policies
         elif name in ("linucb", "random"):
+
             arm = router.act(x)
-            router.learn(stream.Q[t, arm])
+
+            router.learn(
+                stream.Q[t, arm]
+            )
+
+        # Static LLM router
         elif name == "router":
-            arm = picks[i]   # prompted-LLM baseline: replay its saved pick
+
+            arm = int(picks[i])
+
+        # Best single model baseline
         elif name == "best single model":
+
             arm = best_arm
 
         arms[t] = arm
+
+    # Drift detection diagnostics
+    if name in ("da_nb", "rg_nb", "rg_da_nb"):
+
+        print(
+            f"{name} diagnostics | "
+            f"seed={seed} | "
+            f"detections={router.drift_count} | "
+            f"events={router.drift_events}",
+            flush=True
+        )
 
     return arms
 
@@ -74,97 +258,397 @@ def run_one(name, X, stream, picks, seed):
 def main():
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scenario", choices=list(SCENARIOS), default="none")
+
+    parser.add_argument(
+        "--scenario",
+        choices=list(SCENARIOS),
+        default="none"
+    )
+
     scenario = parser.parse_args().scenario
 
     torch.set_num_threads(1)
 
-    prompts = pd.read_parquet("data/prompts.parquet")
-    ids, domains = prompts["id"].tolist(), prompts["domain"].to_numpy()
+    # Load prompts
+    prompts = pd.read_parquet(
+        "data/prompts.parquet"
+    )
 
-    # Contexts: standardized embeddings plus a bias feature
-    E, _ = load_embeddings("data/embeddings.npy", ids)
+    ids = prompts["id"].tolist()
+    domains = prompts["domain"].to_numpy()
+
+    # Load and standardize prompt embeddings
+    E, _ = load_embeddings(
+        "data/embeddings.npy",
+        ids
+    )
+
     E = E.astype(np.float64)
-    E = (E - E.mean(axis=0)) / (E.std(axis=0) + 1e-8)
-    X = np.hstack([E, np.ones((len(E), 1))])
 
-    picks, _ = load_picks("data/router_picks.parquet", ids)
+    E = (
+        (E - E.mean(axis=0))
+        / (E.std(axis=0) + 1e-8)
+    )
 
-    # Use only the prompts that have outcomes (all 1800, or a subset)
-    keep = np.isin(ids, np.load(OUTCOMES)["ids"])
-    ids, domains, X, picks = [i for i, k in zip(ids, keep) if k], domains[keep], X[keep], picks[keep]
-    Q, C = load_outcomes(OUTCOMES, ids)
+    # Add bias feature
+    X = np.hstack([
+        E,
+        np.ones((len(E), 1))
+    ])
+
+    # Load static router recommendations
+    picks, _ = load_picks(
+        "data/router_picks.parquet",
+        ids
+    )
+
+    # Keep only prompts with graded outcomes
+    with np.load(OUTCOMES) as outcomes:
+
+        keep = np.isin(
+            ids,
+            outcomes["ids"]
+        )
+
+    ids = [
+        i for i, k in zip(ids, keep)
+        if k
+    ]
+
+    domains = domains[keep]
+    X = X[keep]
+    picks = picks[keep]
+
+    # Load reward and cost matrices
+    Q, C = load_outcomes(
+        OUTCOMES,
+        ids
+    )
+
     HORIZON = PASSES * len(ids)
-    print(f"Prompts: {len(ids)} | steps per run: {HORIZON}")
 
-    names = ["nb1", "nb2", "nb3", "linucb", "router", "random", "best single model"]
+    print(
+        f"Prompts: {len(ids)} | "
+        f"steps per run: {HORIZON}"
+    )
+
+    # All routing policies
+    names = [
+        "nb1",
+        "nb2",
+        "nb3",
+        "nb1_moderate",
+        "nb1_high",
+        "da_nb",
+        "rg_nb",
+        "rg_da_nb",
+        "linucb",
+        "router",
+        "random",
+        "best single model"
+    ]
+
     if NeuralBandit3 is None:
         names.remove("nb3")
 
-    rows, rewards, regrets = [], {}, {}
+    rows = []
+    rewards = {}
+    regrets = {}
 
+    # Repeat experiments across random seeds
     for seed in SEEDS:
-        stream = inject(Q, C, domains, scenario, horizon=HORIZON, seed=seed, **SCENARIOS[scenario])
+
+        # All policies receive the same environment
+        # stream for this scenario and seed.
+        stream = inject(
+            Q,
+            C,
+            domains,
+            scenario,
+            horizon=HORIZON,
+            seed=seed,
+            **SCENARIOS[scenario]
+        )
+
         steps = np.arange(HORIZON)
-        stream_domains = domains[stream.order]
+
+        stream_domains = domains[
+            stream.order
+        ]
 
         for name in names + ["oracle"]:
-            if name == "oracle":
-                arms = stream.Q.argmax(axis=1)
-            else:
-                arms = run_one(name, X, stream, picks, seed)
 
-            reward = stream.Q[steps, arms]
-            regret = stream.Q.max(axis=1) - reward   # same as evaluation/regret.py
+            # Oracle knows all available rewards
+            if name == "oracle":
+
+                arms = stream.Q.argmax(
+                    axis=1
+                )
+
+            else:
+
+                arms = run_one(
+                    name,
+                    X,
+                    stream,
+                    picks,
+                    seed
+                )
+
+            # Observed reward for selected model
+            reward = stream.Q[
+                steps,
+                arms
+            ]
+
+            # Instantaneous oracle-relative regret
+            regret = (
+                stream.Q.max(axis=1)
+                - reward
+            )
+
+            # Identify before and after drift
+            before_mask = stream.w == 0
+            after_mask = stream.w == 1
+
+            post_drift_indices = np.flatnonzero(
+                after_mask
+            )
+
+            # Accuracy in the first 200 rounds
+            # following the completed drift.
+            early_post_drift = (
+                reward[
+                    post_drift_indices[:200]
+                ].mean()
+                if len(post_drift_indices) > 0
+                else np.nan
+            )
+
+            # Total regret following drift
+            post_drift_regret = (
+                regret[
+                    post_drift_indices
+                ].sum()
+                if len(post_drift_indices) > 0
+                else np.nan
+            )
+
+            # Domain-specific accuracy
+            math_mask = stream_domains == "math"
+            coding_mask = stream_domains == "coding"
+            qa_mask = stream_domains == "qa"
 
             rows.append({
+
                 "router": name,
+
                 "seed": seed,
+
                 "accuracy": reward.mean(),
-                "accuracy_before_drift": reward[stream.w == 0].mean(),
-                "accuracy_after_drift": reward[stream.w == 1].mean() if (stream.w == 1).any() else np.nan,
-                "accuracy_math": reward[stream_domains == "math"].mean(),
-                "accuracy_coding": reward[stream_domains == "coding"].mean(),
-                "accuracy_qa": reward[stream_domains == "qa"].mean(),
+
+                "accuracy_before_drift": (
+                    reward[before_mask].mean()
+                    if before_mask.any()
+                    else np.nan
+                ),
+
+                "accuracy_after_drift": (
+                    reward[after_mask].mean()
+                    if after_mask.any()
+                    else np.nan
+                ),
+
+                "early_post_drift_accuracy": (
+                    early_post_drift
+                ),
+
+                "accuracy_math": (
+                    reward[math_mask].mean()
+                    if math_mask.any()
+                    else np.nan
+                ),
+
+                "accuracy_coding": (
+                    reward[coding_mask].mean()
+                    if coding_mask.any()
+                    else np.nan
+                ),
+
+                "accuracy_qa": (
+                    reward[qa_mask].mean()
+                    if qa_mask.any()
+                    else np.nan
+                ),
+
                 "final_regret": regret.sum(),
-                "cost_per_1M_queries": stream.C[steps, arms].mean() * 1e6,   # dollars
+
+                "post_drift_regret": (
+                    post_drift_regret
+                ),
+
+                "cost_per_1M_queries": (
+                    stream.C[steps, arms].mean()
+                    * 1e6
+                )
             })
-            rewards.setdefault(name, []).append(reward)
-            regrets.setdefault(name, []).append(regret)
-            print(f"seed {seed} | {name:18s} | accuracy {reward.mean():.3f} | regret {regret.sum():.0f}", flush=True)
 
-    out = Path(f"results/{scenario}")
-    out.mkdir(parents=True, exist_ok=True)
+            rewards.setdefault(
+                name, []
+            ).append(reward)
 
+            regrets.setdefault(
+                name, []
+            ).append(regret)
+
+            print(
+                f"seed {seed} | "
+                f"{name:18s} | "
+                f"accuracy {reward.mean():.3f} | "
+                f"regret {regret.sum():.0f}",
+                flush=True
+            )
+
+    # Separate output directory to preserve old results
+    out = Path(
+        f"results/final_routing/{scenario}"
+    )
+
+    out.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    # Save individual experimental runs
     runs = pd.DataFrame(rows)
-    runs.to_csv(out / "all_runs.csv", index=False)
-    summary = runs.drop(columns="seed").groupby("router", sort=False).mean()
-    summary.to_csv(out / "summary.csv")
 
-    # Plot: cumulative regret and rolling accuracy, averaged over seeds
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.6))
-    window = 200
+    runs.to_csv(
+        out / "all_runs.csv",
+        index=False
+    )
 
+    # Average results across seeds
+    summary = (
+        runs.drop(columns="seed")
+        .groupby("router", sort=False)
+        .mean()
+    )
+
+    summary.to_csv(
+        out / "summary.csv"
+    )
+
+    # Save variability across seeds
+    variability = (
+        runs.drop(columns="seed")
+        .groupby("router", sort=False)
+        .std()
+    )
+
+    variability.to_csv(
+        out / "std_summary.csv"
+    )
+
+    # Plot cumulative regret and rolling accuracy
+    fig, (ax1, ax2) = plt.subplots(
+        1,
+        2,
+        figsize=(15, 5.5)
+    )
+
+    window = min(200, HORIZON)
+
+    
     for name in names:
-        ax1.plot(np.cumsum(np.mean(regrets[name], axis=0)), label= "baseline" if name == "router" else name)
-        rolling = np.convolve(np.mean(rewards[name], axis=0), np.ones(window) / window, mode="valid")
-        ax2.plot(np.arange(window, HORIZON + 1), rolling, label = "baseline" if name == "router" else name)
 
+        plot_label = "baseline" if name == "router" else name
+
+        mean_regret = np.mean(
+            regrets[name],
+            axis=0
+        )
+
+        cumulative_regret = np.cumsum(
+            mean_regret
+        )
+
+        ax1.plot(
+            np.arange(1, HORIZON + 1),
+            cumulative_regret,
+            label=plot_label
+        )
+
+        mean_reward = np.mean(
+            rewards[name],
+            axis=0
+        )
+
+        rolling = np.convolve(
+            mean_reward,
+            np.ones(window) / window,
+            mode="valid"
+        )
+
+        ax2.plot(
+            np.arange(window, HORIZON + 1),
+            rolling,
+            label=plot_label
+        )
+
+
+    # Mark environmental drift
     if scenario != "none":
+
         for ax in (ax1, ax2):
-            ax.axvline(HORIZON // 2, color="grey", ls="--", lw=0.8)   # drift starts
+
+            ax.axvline(
+                HORIZON // 2,
+                color="grey",
+                linestyle="--",
+                linewidth=0.8
+            )
 
     ax1.set_ylabel("Cumulative regret")
-    ax2.set_ylabel(f"Accuracy (rolling {window} steps)")
+
+    ax2.set_ylabel(
+        f"Accuracy (rolling {window} steps)"
+    )
+
     ax1.set_xlabel("Step")
     ax2.set_xlabel("Step")
-    ax2.legend(frameon=False, fontsize=8)
-    fig.suptitle(f"Scenario: {scenario} (mean over {len(SEEDS)} seeds)")
-    fig.tight_layout()
-    fig.savefig(out / "regret.png", dpi=150)
 
-    print("\n" + summary.round(4).to_string())
-    print(f"\nSaved summary.csv, all_runs.csv and regret.png to {out}/")
+    ax1.set_title("Cumulative regret")
+    ax2.set_title("Rolling routing accuracy")
+
+    ax2.legend(
+        frameon=False,
+        fontsize=8
+    )
+
+    fig.suptitle(
+        f"Scenario: {scenario} "
+        f"(mean over {len(SEEDS)} seeds)"
+    )
+
+    fig.tight_layout()
+
+    fig.savefig(
+        out / "regret.png",
+        dpi=150
+    )
+
+    plt.close(fig)
+
+    # Print final summary
+    print("\nFinal comparison:\n")
+
+    print(
+        summary.round(4).to_string()
+    )
+
+    print(
+        f"\nSaved results to {out}/"
+    )
 
 
 if __name__ == "__main__":
