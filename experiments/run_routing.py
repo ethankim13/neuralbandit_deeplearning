@@ -29,7 +29,7 @@ SEEDS = [0, 1, 2, 3, 4]
 SCENARIOS = {
     "none": {},
     "task_mix": {"before": [1, 1, 0], "after": [0, 0, 1]},  # math + coding, then only Q&A
-    "regression": {"target": 1, "source": 2},               # coding model drops to the general model's level
+    "regression": {"target": 2, "source": 1},
 }
 
 
@@ -49,7 +49,7 @@ def run_one(name, X, stream, picks, seed):
     elif name == "random":
         router = RandomPolicy(n_arms, seed=seed)
 
-    best_arm = int(stream.Q.mean(axis=0).argmax())   # best single model, in hindsight
+    best_arm = int(stream.Q.mean(axis=0).argmax())
     arms = np.empty(len(stream.order), dtype=int)
 
     for t, i in enumerate(stream.order):

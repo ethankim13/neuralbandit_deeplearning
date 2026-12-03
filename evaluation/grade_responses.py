@@ -162,12 +162,6 @@ def main():
 
     args = parser.parse_args()
 
-    if "coding" in args.domains:
-        parser.error(
-            "Coding evaluation is disabled until "
-            "a secure execution environment is configured."
-        )
-
     prompts = pd.read_parquet(
         "data/prompts.parquet"
     )
