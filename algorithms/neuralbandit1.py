@@ -14,7 +14,8 @@ class NeuralBandit1:
         hidden_dim=25,
         gamma=0.005,
         learning_rate=0.01,
-        seed=42
+        seed=42,
+        importance_clip=5.0
     ):
 
         if not 0 < gamma <= 0.5:
@@ -25,6 +26,14 @@ class NeuralBandit1:
         self.hidden_dim = hidden_dim
         self.gamma = gamma
         self.learning_rate = learning_rate
+
+        if importance_clip is not None and (
+            not np.isfinite(importance_clip)
+            or importance_clip <= 0
+        ):
+            raise ValueError("Invalid importance clipping value")
+
+        self.importance_clip = importance_clip
 
         self.rng = np.random.default_rng(seed)
 
@@ -126,9 +135,16 @@ class NeuralBandit1:
 
         prediction = network(x)
 
+        importance_weight = 1.0 / probability
+
+        if self.importance_clip is not None:
+            importance_weight = min(
+                importance_weight, self.importance_clip
+            )
+
         loss = (
             0.5 * (prediction - target).pow(2)
-            * min(1.0 / probability, 5.0)
+            * importance_weight
         )
 
         optimizer.zero_grad()

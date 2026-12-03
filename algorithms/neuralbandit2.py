@@ -18,7 +18,8 @@ class NeuralBandit2:
         gamma=0.005,
         gamma_model=0.1,
         configurations=None,
-        seed=42
+        seed=42,
+        importance_clip=5.0
     ):
 
         if configurations is None:
@@ -51,7 +52,8 @@ class NeuralBandit2:
                 hidden_dim=hidden_dim,
                 gamma=gamma,
                 learning_rate=lr,
-                seed=int(seeds[i].generate_state(1)[0])
+                seed=int(seeds[i].generate_state(1)[0]),
+                importance_clip=importance_clip
             )
 
             self.models.append(model)
