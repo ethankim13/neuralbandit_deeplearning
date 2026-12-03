@@ -64,7 +64,7 @@ def build_router_prompt(request, model_pool, max_chars = MAX_REQUEST_CHARS):
   return TEMPLATE.format(options = options, request = request)
 
 # scoring with a Hugging Face model
-def encode_chat(tokenizer, text, return_tensor):
+def encode_chat(tokenizer, text, return_tensors):
   messages = [{"role": "user", "content": text}]
 
   # return_dict = True gives the same output type in transformers 4.x and 5.x
@@ -200,7 +200,7 @@ def main(argv = None):
 
   print(f"Loading router LLM {args.router_model} ..")
   score = make_hf_scorer(args.router_model, len(model_pool))
-  picks = router_all(prompts, model_pool, score)
+  picks = route_all(prompts, model_pool, score)
 
   meta = {
     "router model": args.router_model,
@@ -211,7 +211,7 @@ def main(argv = None):
     "prompts_sha256": file_sha256(args.prompts),
     "n": len(picks),
     "pilot": args.limit is not None,
-    "created": datetime.date.today().isofrmat(),
+    "created": datetime.date.today().isoformat(),
   }
   save_picks(picks, out, meta)
 
