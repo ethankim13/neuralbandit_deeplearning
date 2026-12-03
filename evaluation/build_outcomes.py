@@ -1,4 +1,5 @@
 import argparse
+
 import numpy as np
 import pandas as pd
 
@@ -45,6 +46,12 @@ def main():
 
     graded = pd.read_parquet(args.graded)
     prompt_ids = pd.read_parquet(args.prompts)["id"].tolist()
+
+    # Keep only prompts answered by all three models (allows a subset run)
+    n_models = graded.groupby("id")["model"].nunique()
+    done = set(n_models[n_models == len(MODELS)].index)
+    prompt_ids = [i for i in prompt_ids if i in done]
+    print(f"Prompts answered by all {len(MODELS)} models: {len(prompt_ids)}")
 
     Q, C = build_outcomes(graded, prompt_ids)
 
