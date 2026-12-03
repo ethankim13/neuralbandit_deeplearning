@@ -128,7 +128,7 @@ class NeuralBandit1:
 
         loss = (
             0.5 * (prediction - target).pow(2)
-            / probability
+            * min(1.0 / probability, 5.0)
         )
 
         optimizer.zero_grad()
