@@ -146,9 +146,9 @@ def main():
     window = 200
 
     for name in names:
-        ax1.plot(np.cumsum(np.mean(regrets[name], axis=0)), label=name)
+        ax1.plot(np.cumsum(np.mean(regrets[name], axis=0)), label= "baseline" if name == "router" else name)
         rolling = np.convolve(np.mean(rewards[name], axis=0), np.ones(window) / window, mode="valid")
-        ax2.plot(np.arange(window, HORIZON + 1), rolling, label=name)
+        ax2.plot(np.arange(window, HORIZON + 1), rolling, label = "baseline" if name == "router" else name)
 
     if scenario != "none":
         for ax in (ax1, ax2):
