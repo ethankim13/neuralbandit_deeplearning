@@ -10,7 +10,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import neuralbandit as nb  # noqa: E402
+import neuralbandit_policy as nb  # noqa: E402
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
@@ -268,7 +268,7 @@ def test_command_line_end_to_end():
         csv = os.path.join(tmp, "fake_covtype.csv")
         np.savetxt(csv, data, delimiter=",", fmt="%g")
         out = os.path.join(tmp, "results")
-        cmd = [sys.executable, os.path.join(HERE, "neuralbandit.py"), "--data", csv,
+        cmd = [sys.executable, os.path.join(HERE, "neuralbandit_policy.py"), "--data", csv,
                "--steps", "3000", "--runs", "2", "--drift-every", "1000", "--log-every", "500",
                "--algos", "random,banditron,linucb,cts,nb1,nb2,nb3", "--jobs", "2", "--out", out]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
