@@ -1,5 +1,3 @@
-# experiment runner
-
 import argparse
 from pathlib import Path
 
@@ -24,7 +22,7 @@ except ImportError:
 
 
 OUTCOMES = "data/outcomes.npz"
-HORIZON = 5400             # three passes over the 1800 prompts
+PASSES = 3                 # each prompt is seen about three times per run
 SEEDS = [0, 1, 2, 3, 4]
 
 # Drift settings, passed to inject() in nonstationary/drift_injector.py
@@ -90,8 +88,14 @@ def main():
     E = (E - E.mean(axis=0)) / (E.std(axis=0) + 1e-8)
     X = np.hstack([E, np.ones((len(E), 1))])
 
-    Q, C = load_outcomes(OUTCOMES, ids)
     picks, _ = load_picks("data/router_picks.parquet", ids)
+
+    # Use only the prompts that have outcomes (all 1800, or a subset)
+    keep = np.isin(ids, np.load(OUTCOMES)["ids"])
+    ids, domains, X, picks = [i for i, k in zip(ids, keep) if k], domains[keep], X[keep], picks[keep]
+    Q, C = load_outcomes(OUTCOMES, ids)
+    HORIZON = PASSES * len(ids)
+    print(f"Prompts: {len(ids)} | steps per run: {HORIZON}")
 
     names = ["nb1", "nb2", "nb3", "linucb", "router", "random", "best single model"]
     if NeuralBandit3 is None:
