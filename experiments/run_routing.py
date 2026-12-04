@@ -550,6 +550,7 @@ def main():
     )
 
     # Plot cumulative regret and rolling accuracy
+    plt.rcParams.update({"font.size": 12})
     fig, (ax1, ax2) = plt.subplots(
         1,
         2,
@@ -559,9 +560,11 @@ def main():
     window = min(200, HORIZON)
 
     
-    for name in names:
+    for name in [n for n in names if n not in ("nb1_moderate", "nb1_high")]:
 
         plot_label = "baseline" if name == "router" else name
+        color = {"nb1": "C0", "nb2": "C1", "nb3": "C2", "linucb": "C3", "router": "C4", "random": "C5", "best single model": "C6", "da_nb": "C8", "rg_nb": "C9", "rg_da_nb": "k"}[name]
+        style = "--" if name in ("da_nb", "rg_nb", "rg_da_nb") else "-"
 
         mean_regret = np.mean(
             regrets[name],
@@ -575,7 +578,7 @@ def main():
         ax1.plot(
             np.arange(1, HORIZON + 1),
             cumulative_regret,
-            label=plot_label
+            label=plot_label, color=color, linestyle=style
         )
 
         mean_reward = np.mean(
@@ -592,7 +595,7 @@ def main():
         ax2.plot(
             np.arange(window, HORIZON + 1),
             rolling,
-            label=plot_label
+            label=plot_label, color=color, linestyle=style
         )
 
 
@@ -620,17 +623,15 @@ def main():
     ax1.set_title("Cumulative regret")
     ax2.set_title("Rolling routing accuracy")
 
-    ax2.legend(
-        frameon=False,
-        fontsize=8
-    )
+    h, l = ax2.get_legend_handles_labels()
+    fig.legend(h, l, loc="lower center", ncol=5, frameon=False, fontsize=12)
 
     fig.suptitle(
         f"Scenario: {scenario} "
         f"(mean over {len(SEEDS)} seeds)"
     )
 
-    fig.tight_layout()
+    fig.tight_layout(rect = (0, 0.12, 1, 1))
 
     fig.savefig(
         out / "regret.png",
