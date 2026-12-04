@@ -1,0 +1,12 @@
+# Core: bandit routers, experiments, plots, tests
+numpy>=1.24
+pandas>=2.0
+pyarrow>=14.0
+scikit-learn>=1.3
+torch>=2.1
+matplotlib>=3.7
+
+# GPU only: rebuilding the data (prompts, model responses, baseline LLM picks)
+transformers>=4.51
+accelerate>=0.26
+datasets>=2.18
